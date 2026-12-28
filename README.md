@@ -1,2 +1,3 @@
 # snowie-posts
-for finished videos only, because Zapier needs a link it can open
+
+Finished Snowie Clips videos. `outbox` holds the newest video, Releases keep the public links, `results/` says what was posted where.
