@@ -1,0 +1,52 @@
+# Runs when Claude pushes a finished video to the "outbox" branch.
+# 1) saves the video as a release, which gives a public link  2) uploads it to YouTube if the three YT_ secrets exist
+# 3) writes what happened to results/<slug>.json on main
+name: Post video
+on:
+  push:
+    branches: [outbox]
+permissions:
+  contents: write
+concurrency:
+  group: post-video
+  cancel-in-progress: false
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save the video as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          S=$(jq -r .slug outbox/meta.json)
+          echo "SLUG=$S" >> "$GITHUB_ENV"
+          [[ "$S" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
+          if [ -f "outbox/$S.mp4" ]; then
+            gh release view "$S" >/dev/null 2>&1 || gh release create "$S" --title "$S" --notes "Finished video" --target main
+            gh release upload "$S" "outbox/$S.mp4" --clobber
+          fi
+      - name: YouTube
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          git fetch -q --depth 1 origin main
+          mkdir -p prev && git show "origin/main:results/$SLUG.json" > prev/result.json 2>/dev/null || rm -f prev/result.json
+          python3 tools/youtube.py
+      - name: Write the result
+        run: |
+          set -e
+          cp result.json /tmp/result.json
+          git config user.name "snowie-bot" && git config user.email "snowie-bot@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch -q --depth 1 origin main && git checkout -q -f -B main origin/main
+            mkdir -p results && cp /tmp/result.json "results/$SLUG.json" && git add results
+            git commit -q -m "Result: $SLUG" || true
+            git push -q origin main && exit 0
+            sleep 3
+          done
+          exit 1
